@@ -21,6 +21,8 @@ constexpr int HandshakeMaxAttempts = 4;
 constexpr int ResetSettleMs = 1000;
 // Writing 0 hands the panel to the MCU.
 constexpr const char *ReleasePanelPath = "/sys/devices/virtual/graphics/fb0/mdss_fb_disp_en_gpio";
+// Set, the release keeps the panel lit instead of powering it down.
+constexpr const char *TwmPath = "/sys/devices/platform/soc/1a00000.qcom,mdss_mdp/twm_enable";
 // The MCU only takes over a panel that is powered on.
 constexpr unsigned long UnblankSettleMs = 1000;
 constexpr unsigned long SendRetryMs = 100;
@@ -63,6 +65,16 @@ bool releasePanel()
     QFile file(ReleasePanelPath);
     if (!file.open(QIODevice::WriteOnly) || file.write("0") != 1) {
         qWarning() << "Unable to release the panel:" << file.errorString();
+        return false;
+    }
+    return true;
+}
+
+bool setTwm(bool on)
+{
+    QFile file(TwmPath);
+    if (!file.open(QIODevice::WriteOnly) || file.write(on ? "1" : "0") != 1) {
+        qWarning() << "Unable to set TWM:" << file.errorString();
         return false;
     }
     return true;
@@ -174,7 +186,9 @@ bool BelugaBackend::enterTimepiece()
     if (!unblankDisplay() || !m_client.send(Mcu::BatteryInfo, Mcu::batteryInfoPayload(batteryCapacity()))
         || !sendWorkMode(Mcu::WorkMode::WristBand))
         return false;
+    setTwm(true);
     if (!releasePanel()) {
+        setTwm(false);
         sendWorkMode(Mcu::WorkMode::Normal);
         return false;
     }
@@ -188,6 +202,7 @@ void BelugaBackend::leaveTimepiece()
         return;
     qWarning() << "The power off failed, the panel may stay with the MCU";
     m_wristBandEntered = false;
+    setTwm(false);
     sendWorkMode(Mcu::WorkMode::Normal);
 }
 
