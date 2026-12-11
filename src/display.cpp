@@ -10,6 +10,7 @@
 #include <QDBusObjectPath>
 #include <QDBusPendingCallWatcher>
 #include <QDBusPendingReply>
+#include <QDBusServiceWatcher>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -95,6 +96,16 @@ void Display::followDisplayStateIfNeeded()
     bus.connect(MceService, MceSignalPath, MceSignalInterface, "config_change_ind", this,
                 SLOT(onMceConfigChanged(QString, QDBusVariant)));
 
+    // The session may start before mce, and mce may restart: read its state
+    // again whenever it appears on the bus.
+    auto *mceWatcher = new QDBusServiceWatcher(MceService, bus, QDBusServiceWatcher::WatchForRegistration, this);
+    connect(mceWatcher, &QDBusServiceWatcher::serviceRegistered, this, &Display::readMceState);
+    readMceState();
+}
+
+void Display::readMceState()
+{
+    QDBusConnection bus = QDBusConnection::systemBus();
     for (const char *key : {MceLowPowerModeKey, MceAlsEnabledKey}) {
         QDBusMessage get = QDBusMessage::createMethodCall(MceService, MceRequestPath, MceRequestInterface, "get_config");
         get << QVariant::fromValue(QDBusObjectPath(key));

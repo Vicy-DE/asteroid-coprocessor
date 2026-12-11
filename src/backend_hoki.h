@@ -62,7 +62,8 @@ private:
     bool m_faceLoaded = false;
     bool m_displayReclaimed = false;
     bool m_offloadEnabled = false;
-    bool m_ambientEnabled = true;
+    // Until mce reports the always-on display as enabled.
+    bool m_ambientEnabled = false;
     bool m_alsEnabled = false;
     bool m_displayOff = false;
     bool m_released = false;

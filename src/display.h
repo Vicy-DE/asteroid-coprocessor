@@ -77,6 +77,7 @@ private:
     bool applyBackground(Background background);
     void applyStoredSettings();
     void followDisplayStateIfNeeded();
+    void readMceState();
     bool applyFace(const QVariantMap &description);
     void restoreFace();
 
