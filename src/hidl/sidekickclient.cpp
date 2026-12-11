@@ -151,7 +151,9 @@ bool SidekickClient::connectToService()
     if (!m_manager) {
         m_manager = gbinder_servicemanager_new2(HwBinderDevice, "hidl", "hidl");
         if (!m_manager) {
-            qWarning() << "Unable to open" << HwBinderDevice;
+            if (m_retryDelayMs == 0)
+                qWarning() << "Unable to open" << HwBinderDevice << "yet, trying again";
+            scheduleRetry();
             return false;
         }
     }
