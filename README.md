@@ -13,9 +13,11 @@ A DBus interface is used to achieve communication between the `asteroid-seconddi
 | narwhal | `backend_narwhal` | time sync, hands |
 | hoki | `backend_hoki` (libgbinder) | time sync, timepiece mode, AOD offload |
 
+The libhybris backend is built when libhybris is found; configure with `-DWITH_HYBRIS=OFF` to leave it out.
+
 On hoki the daemon talks to the Sidekick graphics HAL over `/dev/hwbinder`. Timepiece mode uploads a face to the BG co-processor, switches it to the time-only firmware and hands it the panel before the watch powers off. With AOD offload enabled the BG also draws the always-on display.
 
-The AOD offload is off by default. Once it is enabled (`AodOffloadEnabled`, kept in dconf), the BG draws the always-on display whenever mce blanks the screen with the always-on display enabled, and gives the panel back when the screen turns on. The compositor should call `ReleaseAodOffload` before it turns the panel on, and stop its own ambient updates while `AodOffloadActive` is true. Until the AOD offload or timepiece mode is used the daemon does not send anything to the HAL.
+The AOD offload is off by default. Once it is enabled (`AodOffloadEnabled`, kept in dconf), the BG draws the always-on display whenever mce blanks the screen with the always-on display enabled, and gives the panel back when the screen turns on. `AodOffloadActive` is true from the moment the daemon starts handing the panel to the BG until it has taken it back. The compositor should stop its own ambient updates while it is true, and call `ReleaseAodOffload` before it turns the panel on. `asteroid-seconddisplay --status` shows the supported features and the AOD offload state without changing anything. Until the AOD offload or timepiece mode is used the daemon does not send anything to the HAL.
 
 The BG draws the face a client described with `SetFace`, and the generic face from `assets/hoki` otherwise or after `ClearFace`. Timepiece mode uses the same face. A description names a background PNG, a strip PNG with the glyphs 0 to 9 stacked vertically, the top-left positions of the hour and minute digits, optionally a second strip for the minutes, a colon PNG with its position and whether the face is in colour:
 
