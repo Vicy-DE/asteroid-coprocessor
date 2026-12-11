@@ -37,6 +37,13 @@ HokiBackend::HokiBackend(const QString &faceDirectory, QObject *parent)
     m_client.connectToService();
 }
 
+HokiBackend::~HokiBackend()
+{
+    // Do not leave the panel to the BG when the daemon stops, nobody would
+    // take it back. After timepiece mode the offload is already stopped.
+    stopOffload();
+}
+
 // Nothing is sent to the HAL until a feature needs the BG: AOD offload once
 // it is enabled, timepiece mode when it is requested. Until then the BG is
 // left exactly as the boot left it.

@@ -5,6 +5,10 @@
 #include <QDBusConnection>
 #include <QDebug>
 #include <QSettings>
+#include <QSocketNotifier>
+#include <csignal>
+#include <sys/socket.h>
+#include <unistd.h>
 
 #include "backend.h"
 #include "display.h"
@@ -25,11 +29,38 @@ QString machineName()
     return machineConfig.value("Identity/MACHINE", "unknown").toString();
 }
 
+int signalPipe[2] = {-1, -1};
+
+void onTerminationSignal(int)
+{
+    const char byte = 0;
+    [[maybe_unused]] const ssize_t written = ::write(signalPipe[0], &byte, 1);
+}
+
+// Leave the event loop on SIGTERM and SIGINT, so the backends are destroyed
+// and can give the panel back, instead of the process just ending.
+void quitOnTerminationSignals(QCoreApplication &app)
+{
+    if (::socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, signalPipe) != 0) {
+        qWarning() << "Unable to watch for termination signals";
+        return;
+    }
+    auto *notifier = new QSocketNotifier(signalPipe[1], QSocketNotifier::Read, &app);
+    QObject::connect(notifier, &QSocketNotifier::activated, &app, &QCoreApplication::quit);
+    struct sigaction action = {};
+    action.sa_handler = onTerminationSignal;
+    sigemptyset(&action.sa_mask);
+    action.sa_flags = SA_RESTART;
+    sigaction(SIGTERM, &action, nullptr);
+    sigaction(SIGINT, &action, nullptr);
+}
+
 }
 
 int main(int argc, char **argv)
 {
     QCoreApplication app(argc, argv);
+    quitOnTerminationSignals(app);
 
     const auto settings = createSettingsStore();
     const auto backend = createBackend(machineName());

@@ -19,6 +19,7 @@ class HokiBackend : public Backend
 
 public:
     explicit HokiBackend(const QString &faceDirectory = QString::fromLatin1(HOKI_FACE_DIR), QObject *parent = nullptr);
+    ~HokiBackend() override;
 
     unsigned int capabilities() const override;
     bool synchronizeTime(TimeFormat format) override;
