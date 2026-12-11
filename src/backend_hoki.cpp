@@ -5,6 +5,8 @@
 
 #include <QDBusConnection>
 #include <QDBusMessage>
+#include <QDBusPendingCallWatcher>
+#include <QDBusPendingReply>
 #include <QDebug>
 #include <QDir>
 
@@ -20,8 +22,21 @@ const QList<std::int16_t> AlsThresholdsLux{25, 50, 100, 200, 400, 500, 800, 1000
 const QList<std::int16_t> AlsBrightness{39, 70, 79, 101, 118, 130, 138, 151, 170, 180, 192, 209, 224};
 constexpr std::uint32_t TimepieceBrightMs = 5000;
 constexpr bool TimepieceTiltToBright = true;
-constexpr int BeginDisplayRetries = 20;
-constexpr int BeginDisplayRetryMs = 100;
+// mce reports the display as off about a second before the compositor has
+// put the panel into DOZE_SUSPEND, and only then does the HAL hand it over.
+// Ask often at first, then every second until giving up.
+constexpr int BeginDisplayFastRetryMs = 100;
+constexpr int BeginDisplayFastPhaseMs = 2000;
+constexpr int BeginDisplaySlowRetryMs = 1000;
+constexpr int BeginDisplayTimeoutMs = 15000;
+
+const char MceService[] = "com.nokia.mce";
+const char MceRequestPath[] = "/com/nokia/mce/request";
+const char MceRequestInterface[] = "com.nokia.mce.request";
+// mce holds a keepalive for 75 s after req_cpu_keepalive_start, longer
+// than the daemon ever waits for the BG, so it is not renewed. mce also
+// ends it when the daemon leaves the bus.
+const char CpuKeepaliveSession[] = "asteroid-seconddisplayd-aod";
 
 }
 
@@ -32,7 +47,6 @@ HokiBackend::HokiBackend(const QString &faceDirectory, QObject *parent)
     connect(&m_client, &SidekickClient::connected, this, &HokiBackend::onConnected);
     connect(&m_client, &SidekickClient::disconnected, this, &HokiBackend::onDisconnected);
     m_beginRetry.setSingleShot(true);
-    m_beginRetry.setInterval(BeginDisplayRetryMs);
     connect(&m_beginRetry, &QTimer::timeout, this, &HokiBackend::beginDisplay);
     m_client.connectToService();
 }
@@ -241,19 +255,25 @@ bool HokiBackend::releaseAodOffload()
     return m_offload == Offload::Idle;
 }
 
+bool HokiBackend::offloadWanted() const
+{
+    return m_offloadEnabled && m_ambientEnabled && m_displayOff && !m_released && !m_timepiecePrepared
+        && m_client.isConnected();
+}
+
 void HokiBackend::startOffload()
 {
-    if (m_offload != Offload::Idle || m_released || !m_displayOff || !m_offloadEnabled || !m_ambientEnabled
-        || !m_client.isConnected() || m_timepiecePrepared)
+    if (m_offload != Offload::Idle || !offloadWanted())
         return;
     if (!ensureFaceLoaded())
         return;
-    m_client.updateDisplayTime();
-    m_beginAttempts = 0;
     // Report the offload as active while waiting for the BG, so that the
     // compositor stops its ambient updates and releases the BG before it
-    // turns the panel on.
+    // turns the panel on. This also holds a CPU keepalive, as nothing else
+    // keeps the SoC awake until the BG shows the time.
     setOffload(Offload::Starting);
+    m_client.updateDisplayTime();
+    m_beginStarted.start();
     beginDisplay();
 }
 
@@ -264,14 +284,20 @@ void HokiBackend::beginDisplay()
 {
     if (m_offload != Offload::Starting)
         return;
-    const bool lastAttempt = ++m_beginAttempts >= BeginDisplayRetries;
+    if (!offloadWanted()) {
+        stopOffload();
+        return;
+    }
+    const qint64 elapsed = m_beginStarted.elapsed();
+    const int retryMs = elapsed < BeginDisplayFastPhaseMs ? BeginDisplayFastRetryMs : BeginDisplaySlowRetryMs;
+    const bool lastAttempt = elapsed + retryMs > BeginDisplayTimeoutMs;
     if (m_client.beginDisplay(Sidekick::DisplayPowerState::Full, lastAttempt).ok()) {
         setOffload(Offload::Active);
     } else if (lastAttempt) {
-        qWarning() << "The BG did not take the display over";
+        qWarning() << "The BG did not take the display over within" << elapsed << "ms";
         setOffload(Offload::Idle);
     } else {
-        m_beginRetry.start();
+        m_beginRetry.start(retryMs);
     }
 }
 
@@ -289,12 +315,34 @@ void HokiBackend::setOffload(Offload state)
         return;
     const bool wasActive = aodOffloadActive();
     m_offload = state;
+    // Every way out of Starting passes here and ends the keepalive.
+    setCpuKeepalive(state == Offload::Starting);
     if (state == Offload::Active)
         qInfo() << "AOD offload active";
     else if (state == Offload::Idle)
         qInfo() << "AOD offload stopped";
     if (aodOffloadActive() != wasActive)
         emit aodOffloadActiveChanged();
+}
+
+// Keeps mce from suspending the SoC while the daemon waits for the BG: the
+// compositor no longer draws the always-on display by then, and a suspend
+// in between would leave its last frame on the panel.
+void HokiBackend::setCpuKeepalive(bool keepalive)
+{
+    if (m_cpuKeepalive == keepalive)
+        return;
+    m_cpuKeepalive = keepalive;
+    const char *method = keepalive ? "req_cpu_keepalive_start" : "req_cpu_keepalive_stop";
+    QDBusMessage request = QDBusMessage::createMethodCall(MceService, MceRequestPath, MceRequestInterface, method);
+    request << QString::fromLatin1(CpuKeepaliveSession);
+    auto *watcher = new QDBusPendingCallWatcher(QDBusConnection::systemBus().asyncCall(request), this);
+    connect(watcher, &QDBusPendingCallWatcher::finished, this, [method](QDBusPendingCallWatcher *watcher) {
+        watcher->deleteLater();
+        const QDBusPendingReply<bool> reply = *watcher;
+        if (reply.isError())
+            qWarning() << "mce" << method << "failed:" << reply.error().message();
+    });
 }
 
 bool HokiBackend::uploadFace(const Face &face)

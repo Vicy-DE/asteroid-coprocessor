@@ -4,6 +4,7 @@
 #ifndef BACKEND_HOKI_H
 #define BACKEND_HOKI_H
 
+#include <QElapsedTimer>
 #include <QTimer>
 #include <optional>
 
@@ -49,10 +50,12 @@ private:
     bool configureTimepiece();
     bool applyBrightness();
     bool blankDisplay() const;
+    bool offloadWanted() const;
     void startOffload();
     void beginDisplay();
     void stopOffload();
     void setOffload(Offload state);
+    void setCpuKeepalive(bool keepalive);
 
     QString m_faceDirectory;
     std::optional<FaceDescription> m_face;
@@ -70,7 +73,8 @@ private:
     bool m_released = false;
     Offload m_offload = Offload::Idle;
     QTimer m_beginRetry;
-    int m_beginAttempts = 0;
+    QElapsedTimer m_beginStarted;
+    bool m_cpuKeepalive = false;
 };
 
 }
