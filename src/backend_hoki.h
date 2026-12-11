@@ -35,7 +35,9 @@ public:
 private:
     void onConnected();
     void onDisconnected();
-    std::optional<Face> buildFace() const;
+    bool ensureCapabilities();
+    void reclaimDisplay();
+    std::optional<Face> buildFace();
     bool uploadFace(const Face &face);
     bool ensureFaceLoaded();
     Sidekick::ColorFormat colorFormat() const;
@@ -54,6 +56,7 @@ private:
     TimeFormat m_format = TimeFormat::TwentyFourHour;
     bool m_timepiecePrepared = false;
     bool m_faceLoaded = false;
+    bool m_displayReclaimed = false;
     bool m_offloadEnabled = false;
     bool m_ambientEnabled = true;
     bool m_alsEnabled = false;

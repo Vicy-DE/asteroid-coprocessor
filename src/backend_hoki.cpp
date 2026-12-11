@@ -35,30 +35,51 @@ HokiBackend::HokiBackend(const QString &faceDirectory, QObject *parent)
     m_client.connectToService();
 }
 
+// Nothing is sent to the HAL until a feature needs the BG: AOD offload once
+// it is enabled, timepiece mode when it is requested. Until then the BG is
+// left exactly as the boot left it.
 void HokiBackend::onConnected()
 {
-    m_client.endDisplay(Sidekick::DisplayPowerState::Full);
-    m_capabilities = m_client.getCapabilities();
-    if (m_capabilities) {
-        qInfo().nospace() << "Sidekick capabilities 0x" << Qt::hex << m_capabilities->capabilities << Qt::dec << ", "
-                          << m_capabilities->displayWidth << "x" << m_capabilities->displayHeight << ", "
-                          << m_capabilities->bytesAvailable << " bytes available";
-    }
     emit capabilitiesChanged();
 }
 
 void HokiBackend::onDisconnected()
 {
+    // The BG keeps the time-only firmware until the next boot, so
+    // m_timepiecePrepared stays set.
     m_capabilities.reset();
-    m_timepiecePrepared = false;
     m_faceLoaded = false;
+    m_displayReclaimed = false;
     setOffloadActive(false);
     emit capabilitiesChanged();
 }
 
+bool HokiBackend::ensureCapabilities()
+{
+    if (m_capabilities)
+        return true;
+    m_capabilities = m_client.getCapabilities();
+    if (!m_capabilities)
+        return false;
+    qInfo().nospace() << "Sidekick capabilities 0x" << Qt::hex << m_capabilities->capabilities << Qt::dec << ", "
+                      << m_capabilities->displayWidth << "x" << m_capabilities->displayHeight << ", "
+                      << m_capabilities->bytesAvailable << " bytes available";
+    return true;
+}
+
+void HokiBackend::reclaimDisplay()
+{
+    // A previous daemon or HAL instance may have left the BG drawing on the
+    // panel. Take it back once per connection, before the BG is used again.
+    if (m_displayReclaimed || !m_client.isConnected())
+        return;
+    m_displayReclaimed = true;
+    m_client.endDisplay(Sidekick::DisplayPowerState::Full);
+}
+
 unsigned int HokiBackend::capabilities() const
 {
-    if (!m_capabilities)
+    if (!m_client.isConnected())
         return 0;
     unsigned int capabilities = Capability::TimeSync;
     if (QDir(m_faceDirectory).exists("digits.png"))
@@ -72,12 +93,17 @@ bool HokiBackend::synchronizeTime(TimeFormat format)
     m_format = format;
     if (formatChanged)
         reloadFace();
+    // Only the AOD offload and timepiece mode show the time on the BG.
+    // Both sync it before they hand the panel over, so there is nothing
+    // to do while the AOD offload is off.
+    if (!m_offloadEnabled)
+        return true;
     return m_client.updateDisplayTime().ok();
 }
 
-std::optional<Face> HokiBackend::buildFace() const
+std::optional<Face> HokiBackend::buildFace()
 {
-    if (!m_capabilities)
+    if (!ensureCapabilities())
         return std::nullopt;
     const int displayWidth = static_cast<int>(m_capabilities->displayWidth);
     const auto description = m_face ? m_face : defaultFaceDescription(m_faceDirectory, displayWidth);
@@ -162,10 +188,13 @@ void HokiBackend::setAmbientLightSensorEnabled(bool enabled)
 bool HokiBackend::setAodOffloadEnabled(bool enabled)
 {
     m_offloadEnabled = enabled;
-    if (enabled && m_displayOff)
-        startOffload();
-    else if (!enabled)
+    if (enabled) {
+        reclaimDisplay();
+        if (m_displayOff)
+            startOffload();
+    } else {
         stopOffload();
+    }
     return true;
 }
 
@@ -200,7 +229,7 @@ bool HokiBackend::releaseAodOffload()
 
 void HokiBackend::startOffload()
 {
-    if (m_offloadActive || !m_offloadEnabled || !m_ambientEnabled || !m_capabilities || m_timepiecePrepared)
+    if (m_offloadActive || !m_offloadEnabled || !m_ambientEnabled || !m_client.isConnected() || m_timepiecePrepared)
         return;
     if (!m_face || !ensureFaceLoaded())
         return;
@@ -262,6 +291,8 @@ bool HokiBackend::prepareTimepiece()
         return false;
     stopOffload();
     m_faceLoaded = false;
+    // The time is not kept in sync while the AOD offload is off.
+    m_client.updateDisplayTime();
     if (!m_client.reset().ok() || !m_client.setColorFormat(colorFormat()).ok() || !uploadFace(*face)
         || !configureTimepiece() || !m_client.prepareTwm().ok())
         return false;
