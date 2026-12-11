@@ -3,11 +3,17 @@
 # SPDX-License-Identifier: GPL-3.0-only
 
 [Unit]
-Description=Sync the second display time on clock and time zone changes
+Description=Sync the second display time after boot, hourly and on time zone changes
 
 [Timer]
 Unit=asteroid-seconddisplay-sync-time.service
-OnClockChange=true
+OnBootSec=2min
+# Daylight saving time transitions change the UTC offset on the hour without
+# a clock or time zone change. Run a little after the hour, once the kernel
+# time zone has followed the transition.
+# OnClockChange is not used: it also fires on every resume from suspend.
+# Calendar timers do not wake the system up, they run at the next wakeup.
+OnCalendar=*-*-* *:02:00
 OnTimezoneChange=true
 
 [Install]
