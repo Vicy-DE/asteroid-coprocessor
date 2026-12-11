@@ -4,6 +4,7 @@
 
 [Unit]
 Description=Sync the second display time after boot, hourly and on time zone changes
+ConditionUser=!root
 
 [Timer]
 Unit=asteroid-seconddisplay-sync-time.service

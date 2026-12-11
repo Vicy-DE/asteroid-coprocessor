@@ -89,6 +89,8 @@ struct Action
     QCommandLineOption option;
     unsigned int capability;
     std::function<bool(const Daemon &, const QString &)> run;
+    // Succeed with nothing to do when the watch lacks the capability.
+    bool optional = false;
 };
 
 std::optional<bool> parseSwitch(const QString &value)
@@ -221,11 +223,13 @@ int main(int argc, char **argv)
 
     const std::vector<Action> actions{
         {{"status", "Print the supported features and the AOD offload state."}, 0, printStatus},
+        // Run from a timer on every watch, also before the vendor HAL is up.
         {{"sync-time", "Sync the second display with the system time."},
          Capability::TimeSync,
          [](const Daemon &daemon, const QString &) {
              return daemon.callBool(DisplayPath, DisplayInterface, "SynchronizeTime");
-         }},
+         },
+         true},
         {{"enter-timepiece", "Enter timepiece mode and power off."},
          Capability::TimepieceMode,
          [](const Daemon &daemon, const QString &) {
@@ -286,8 +290,12 @@ int main(int argc, char **argv)
     for (const Action *action : requested) {
         const QString name = action->option.names().constFirst();
         if (action->capability && !(capabilities->toUInt() & action->capability)) {
-            err << "--" << name << " is not supported on this watch" << Qt::endl;
-            ok = false;
+            if (action->optional) {
+                out << "--" << name << ": the second display is not available, nothing to do" << Qt::endl;
+            } else {
+                err << "--" << name << " is not supported on this watch" << Qt::endl;
+                ok = false;
+            }
         } else if (!action->run(daemon, action->option.valueName().isEmpty() ? QString() : parser.value(action->option))) {
             err << "--" << name << " failed" << Qt::endl;
             ok = false;

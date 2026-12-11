@@ -6,6 +6,7 @@
 Description=Sync the second display time
 Requires=asteroid-seconddisplayd.service
 After=asteroid-seconddisplayd.service
+ConditionUser=!root
 
 [Service]
 Type=oneshot
