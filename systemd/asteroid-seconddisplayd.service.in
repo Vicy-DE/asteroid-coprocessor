@@ -3,12 +3,19 @@
 
 [Unit]
 Description=AsteroidOS second display daemon
+Requires=dbus.socket
+# The daemon waits for the vendor HAL by itself. Starting after the launcher
+# keeps it off the boot path; on hybris watches the launcher also waits for
+# Android to finish its cold boot.
+After=dbus.socket asteroid-launcher.service
+ConditionUser=!root
 
 [Service]
 Type=dbus
 BusName=org.asteroid.SecondDisplay
 ExecStart=@CMAKE_INSTALL_FULL_BINDIR@/asteroid-seconddisplayd
 Restart=on-failure
+RestartSec=2
 
 [Install]
 WantedBy=default.target
