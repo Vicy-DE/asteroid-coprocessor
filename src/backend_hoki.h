@@ -45,6 +45,7 @@ private:
     std::optional<Face> buildFace();
     bool uploadFace(const Face &face);
     bool ensureFaceLoaded();
+    void loadFaceIfNeeded();
     Sidekick::ColorFormat colorFormat() const;
     void reloadFace();
     bool configureTimepiece();
@@ -64,6 +65,7 @@ private:
     TimeFormat m_format = TimeFormat::TwentyFourHour;
     bool m_timepiecePrepared = false;
     bool m_faceLoaded = false;
+    int m_faceLoadFailures = 0;
     bool m_displayReclaimed = false;
     bool m_offloadEnabled = false;
     // Until mce reports the always-on display as enabled.
@@ -72,6 +74,7 @@ private:
     bool m_displayOff = false;
     bool m_released = false;
     Offload m_offload = Offload::Idle;
+    QTimer m_faceLoad;
     QTimer m_beginRetry;
     QElapsedTimer m_beginStarted;
     bool m_cpuKeepalive = false;

@@ -29,6 +29,7 @@ constexpr int BeginDisplayFastRetryMs = 100;
 constexpr int BeginDisplayFastPhaseMs = 2000;
 constexpr int BeginDisplaySlowRetryMs = 1000;
 constexpr int BeginDisplayTimeoutMs = 15000;
+constexpr int FaceLoadAttempts = 3;
 
 const char MceService[] = "com.nokia.mce";
 const char MceRequestPath[] = "/com/nokia/mce/request";
@@ -48,6 +49,12 @@ HokiBackend::HokiBackend(const QString &faceDirectory, QObject *parent)
     connect(&m_client, &SidekickClient::disconnected, this, &HokiBackend::onDisconnected);
     m_beginRetry.setSingleShot(true);
     connect(&m_beginRetry, &QTimer::timeout, this, &HokiBackend::beginDisplay);
+    // Lets the stored face, time format and AOD offload setting all arrive
+    // before the face is uploaded, once.
+    m_faceLoad.setSingleShot(true);
+    m_faceLoad.setInterval(0);
+    connect(&m_faceLoad, &QTimer::timeout, this, &HokiBackend::loadFaceIfNeeded);
+
     m_client.connectToService();
 }
 
@@ -72,7 +79,9 @@ void HokiBackend::onDisconnected()
     // m_timepiecePrepared stays set.
     m_capabilities.reset();
     m_faceLoaded = false;
+    m_faceLoadFailures = 0;
     m_displayReclaimed = false;
+    m_faceLoad.stop();
     m_beginRetry.stop();
     setOffload(Offload::Idle);
     emit capabilitiesChanged();
@@ -155,13 +164,13 @@ void HokiBackend::clearFace()
 
 void HokiBackend::reloadFace()
 {
-    if (!m_faceLoaded)
-        return;
-    const bool offloading = m_offload != Offload::Idle;
-    stopOffload();
-    m_faceLoaded = false;
-    if (offloading)
-        startOffload();
+    m_faceLoadFailures = 0;
+    if (m_faceLoaded) {
+        stopOffload();
+        m_faceLoaded = false;
+    }
+    if (m_offloadEnabled)
+        m_faceLoad.start();
 }
 
 Sidekick::ColorFormat HokiBackend::colorFormat() const
@@ -182,6 +191,26 @@ bool HokiBackend::ensureFaceLoaded()
         return false;
     m_faceLoaded = true;
     return true;
+}
+
+// Uploading the face takes a series of synchronous HAL calls. Do it while the
+// screen is on, when the AOD offload is enabled, the HAL (re)appears or the
+// face changes, so that turning the screen off only hands the panel over and
+// a wake-up never waits for an upload. With the screen off it is done at the
+// next display-on.
+void HokiBackend::loadFaceIfNeeded()
+{
+    if (m_faceLoaded || !m_offloadEnabled || m_displayOff || m_timepiecePrepared || !m_client.isConnected()
+        || m_faceLoadFailures >= FaceLoadAttempts)
+        return;
+    if (ensureFaceLoaded()) {
+        m_faceLoadFailures = 0;
+        return;
+    }
+    if (++m_faceLoadFailures < FaceLoadAttempts)
+        qWarning() << "Unable to load the AOD face, trying again when the screen turns on";
+    else
+        qWarning() << "Unable to load the AOD face, the compositor keeps drawing the always-on display";
 }
 
 bool HokiBackend::applyBrightness()
@@ -213,6 +242,8 @@ bool HokiBackend::setAodOffloadEnabled(bool enabled)
     m_offloadEnabled = enabled;
     if (enabled) {
         reclaimDisplay();
+        m_faceLoadFailures = 0;
+        m_faceLoad.start();
         startOffload();
     } else {
         stopOffload();
@@ -237,6 +268,7 @@ void HokiBackend::displayStateChanged(const QString &state)
     } else {
         m_released = false;
         stopOffload();
+        loadFaceIfNeeded();
     }
 }
 
@@ -257,15 +289,13 @@ bool HokiBackend::releaseAodOffload()
 
 bool HokiBackend::offloadWanted() const
 {
-    return m_offloadEnabled && m_ambientEnabled && m_displayOff && !m_released && !m_timepiecePrepared
-        && m_client.isConnected();
+    return m_offloadEnabled && m_ambientEnabled && m_displayOff && !m_released && m_faceLoaded
+        && !m_timepiecePrepared && m_client.isConnected();
 }
 
 void HokiBackend::startOffload()
 {
     if (m_offload != Offload::Idle || !offloadWanted())
-        return;
-    if (!ensureFaceLoaded())
         return;
     // Report the offload as active while waiting for the BG, so that the
     // compositor stops its ambient updates and releases the BG before it
