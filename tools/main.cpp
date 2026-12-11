@@ -197,6 +197,11 @@ bool printStatus(const Daemon &daemon, const QString &)
         out << "aod-offload: " << (enabled->toBool() ? "on" : "off") << (active->toBool() ? ", active" : "")
             << Qt::endl;
     }
+    const auto timepiecePrepared = daemon.property("TimepiecePrepared");
+    if (!timepiecePrepared)
+        return false;
+    if (timepiecePrepared->toBool())
+        out << "timepiece: prepared, the second display stays in timepiece mode until the next boot" << Qt::endl;
     return true;
 }
 

@@ -24,6 +24,7 @@ class Display : public QObject
     Q_PROPERTY(int DisplayColor READ displayColor WRITE setDisplayColor NOTIFY displayColorChanged)
     Q_PROPERTY(bool AodOffloadEnabled READ aodOffloadEnabled WRITE setAodOffloadEnabled NOTIFY aodOffloadEnabledChanged)
     Q_PROPERTY(bool AodOffloadActive READ aodOffloadActive NOTIFY aodOffloadActiveChanged)
+    Q_PROPERTY(bool TimepiecePrepared READ timepiecePrepared NOTIFY timepiecePreparedChanged)
 
 public:
     using PowerOff = std::function<bool()>;
@@ -43,6 +44,7 @@ public:
     bool aodOffloadEnabled() const;
     void setAodOffloadEnabled(bool enabled);
     bool aodOffloadActive() const;
+    bool timepiecePrepared() const;
 
 public slots:
     bool SynchronizeTime();
@@ -59,6 +61,7 @@ signals:
     void displayColorChanged();
     void aodOffloadEnabledChanged();
     void aodOffloadActiveChanged();
+    void timepiecePreparedChanged();
 
 private slots:
     void onDisplayStatusChanged(const QString &state);

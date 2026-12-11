@@ -27,6 +27,8 @@ public:
     virtual bool synchronizeTime(TimeFormat) { return false; }
     virtual bool prepareTimepiece() { return false; }
     virtual bool enterTimepiece() { return true; }
+    // The second display stays set up for timepiece mode until the next boot.
+    virtual bool timepiecePrepared() const { return false; }
 
     virtual bool setStepCounterEnabled(bool) { return false; }
     virtual bool setHeartRateEnabled(bool) { return false; }
@@ -53,6 +55,7 @@ signals:
     void capabilitiesChanged();
     void watchModeChanged();
     void aodOffloadActiveChanged();
+    void timepiecePreparedChanged();
 };
 
 std::unique_ptr<Backend> createBackend(const QString &machine);

@@ -67,6 +67,7 @@ Display::Display(Backend *backend, SettingsStore *settings, PowerOff powerOff, Q
     connect(m_backend, &Backend::capabilitiesChanged, this, &Display::applyStoredSettings);
     connect(m_backend, &Backend::capabilitiesChanged, this, &Display::followDisplayStateIfNeeded);
     connect(m_backend, &Backend::aodOffloadActiveChanged, this, &Display::aodOffloadActiveChanged);
+    connect(m_backend, &Backend::timepiecePreparedChanged, this, &Display::timepiecePreparedChanged);
     connect(m_settings, &SettingsStore::valueChanged, this, [this](const QString &key) {
         if (key == QLatin1String(SettingsKey::Use12HourFormat))
             SynchronizeTime();
@@ -254,6 +255,11 @@ void Display::setAodOffloadEnabled(bool enabled)
 bool Display::aodOffloadActive() const
 {
     return m_backend->aodOffloadActive();
+}
+
+bool Display::timepiecePrepared() const
+{
+    return m_backend->timepiecePrepared();
 }
 
 bool Display::ReleaseAodOffload()

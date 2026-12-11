@@ -8,6 +8,7 @@
     <property name="DisplayColor" type="i" access="readwrite"/>
     <property name="AodOffloadEnabled" type="b" access="readwrite"/>
     <property name="AodOffloadActive" type="b" access="read"/>
+    <property name="TimepiecePrepared" type="b" access="read"/>
     <method name="ReleaseAodOffload">
       <arg name="ok" type="b" direction="out"/>
     </method>

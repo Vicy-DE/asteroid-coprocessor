@@ -26,6 +26,7 @@ public:
     bool synchronizeTime(TimeFormat format) override;
     bool prepareTimepiece() override;
     bool enterTimepiece() override;
+    bool timepiecePrepared() const override;
     bool setAodOffloadEnabled(bool enabled) override;
     void setAmbientEnabled(bool enabled) override;
     void setAmbientLightSensorEnabled(bool enabled) override;
@@ -37,6 +38,9 @@ public:
 
 private:
     enum class Offload { Idle, Starting, Active };
+    // Prepared: the BG runs the time-only firmware. Entered: it also owns
+    // the panel. Either lasts until the next boot.
+    enum class Timepiece { None, Prepared, Entered };
 
     void onConnected();
     void onDisconnected();
@@ -57,13 +61,14 @@ private:
     void stopOffload();
     void setOffload(Offload state);
     void setCpuKeepalive(bool keepalive);
+    void setTimepiece(Timepiece state);
 
     QString m_faceDirectory;
     std::optional<FaceDescription> m_face;
     SidekickClient m_client;
     std::optional<SidekickClient::Capabilities> m_capabilities;
     TimeFormat m_format = TimeFormat::TwentyFourHour;
-    bool m_timepiecePrepared = false;
+    Timepiece m_timepiece = Timepiece::None;
     bool m_faceLoaded = false;
     int m_faceLoadFailures = 0;
     bool m_displayReclaimed = false;

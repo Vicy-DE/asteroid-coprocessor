@@ -9,6 +9,9 @@
 #include <QDBusPendingReply>
 #include <QDebug>
 #include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QStandardPaths>
 
 namespace SecondDisplay {
 
@@ -39,6 +42,13 @@ const char MceRequestInterface[] = "com.nokia.mce.request";
 // ends it when the daemon leaves the bus.
 const char CpuKeepaliveSession[] = "asteroid-seconddisplayd-aod";
 
+// Lives as long as the runtime directory, that is until the next boot,
+// just like the time-only firmware on the BG.
+QString timepieceMarkerPath()
+{
+    return QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation) + "/asteroid-seconddisplay/timepiece";
+}
+
 }
 
 HokiBackend::HokiBackend(const QString &faceDirectory, QObject *parent)
@@ -54,6 +64,16 @@ HokiBackend::HokiBackend(const QString &faceDirectory, QObject *parent)
     m_faceLoad.setSingleShot(true);
     m_faceLoad.setInterval(0);
     connect(&m_faceLoad, &QTimer::timeout, this, &HokiBackend::loadFaceIfNeeded);
+
+    // A previous daemon may have switched the BG to the time-only firmware.
+    // Nothing but a reboot brings the regular firmware back, so leave the BG
+    // alone until then.
+    QFile marker(timepieceMarkerPath());
+    if (marker.open(QIODevice::ReadOnly)) {
+        m_timepiece = marker.readAll().startsWith("entered") ? Timepiece::Entered : Timepiece::Prepared;
+        qInfo().noquote() << "The BG stays on the time-only firmware until the next boot, as recorded in"
+                          << marker.fileName();
+    }
 
     m_client.connectToService();
 }
@@ -76,7 +96,7 @@ void HokiBackend::onConnected()
 void HokiBackend::onDisconnected()
 {
     // The BG keeps the time-only firmware until the next boot, so
-    // m_timepiecePrepared stays set.
+    // m_timepiece stays set.
     m_capabilities.reset();
     m_faceLoaded = false;
     m_faceLoadFailures = 0;
@@ -104,7 +124,8 @@ void HokiBackend::reclaimDisplay()
 {
     // A previous daemon or HAL instance may have left the BG drawing on the
     // panel. Take it back once per connection, before the BG is used again.
-    if (m_displayReclaimed || !m_client.isConnected())
+    // The time-only firmware is not touched.
+    if (m_displayReclaimed || !m_client.isConnected() || m_timepiece != Timepiece::None)
         return;
     m_displayReclaimed = true;
     m_client.endDisplay(Sidekick::DisplayPowerState::Full);
@@ -128,8 +149,9 @@ bool HokiBackend::synchronizeTime(TimeFormat format)
         reloadFace();
     // Only the AOD offload and timepiece mode show the time on the BG.
     // Both sync it before they hand the panel over, so there is nothing
-    // to do while the AOD offload is off.
-    if (!m_offloadEnabled)
+    // to do while the AOD offload is off. The time-only firmware is left
+    // alone.
+    if (!m_offloadEnabled || m_timepiece != Timepiece::None)
         return true;
     return m_client.updateDisplayTime().ok();
 }
@@ -182,6 +204,8 @@ bool HokiBackend::ensureFaceLoaded()
 {
     if (m_faceLoaded)
         return true;
+    if (m_timepiece != Timepiece::None)
+        return false;
     const auto face = buildFace();
     if (!face)
         return false;
@@ -200,8 +224,8 @@ bool HokiBackend::ensureFaceLoaded()
 // next display-on.
 void HokiBackend::loadFaceIfNeeded()
 {
-    if (m_faceLoaded || !m_offloadEnabled || m_displayOff || m_timepiecePrepared || !m_client.isConnected()
-        || m_faceLoadFailures >= FaceLoadAttempts)
+    if (m_faceLoaded || !m_offloadEnabled || m_displayOff || m_timepiece != Timepiece::None
+        || !m_client.isConnected() || m_faceLoadFailures >= FaceLoadAttempts)
         return;
     if (ensureFaceLoaded()) {
         m_faceLoadFailures = 0;
@@ -290,7 +314,7 @@ bool HokiBackend::releaseAodOffload()
 bool HokiBackend::offloadWanted() const
 {
     return m_offloadEnabled && m_ambientEnabled && m_displayOff && !m_released && m_faceLoaded
-        && !m_timepiecePrepared && m_client.isConnected();
+        && m_timepiece == Timepiece::None && m_client.isConnected();
 }
 
 void HokiBackend::startOffload()
@@ -400,6 +424,10 @@ bool HokiBackend::configureTimepiece()
 
 bool HokiBackend::prepareTimepiece()
 {
+    if (m_timepiece != Timepiece::None) {
+        qInfo() << "The BG is already on the time-only firmware";
+        return true;
+    }
     const auto face = buildFace();
     if (!face)
         return false;
@@ -410,8 +438,28 @@ bool HokiBackend::prepareTimepiece()
     if (!m_client.reset().ok() || !m_client.setColorFormat(colorFormat()).ok() || !uploadFace(*face)
         || !configureTimepiece() || !m_client.prepareTwm().ok())
         return false;
-    m_timepiecePrepared = true;
+    setTimepiece(Timepiece::Prepared);
     return true;
+}
+
+bool HokiBackend::timepiecePrepared() const
+{
+    return m_timepiece != Timepiece::None;
+}
+
+void HokiBackend::setTimepiece(Timepiece state)
+{
+    if (m_timepiece == state)
+        return;
+    const bool wasPrepared = timepiecePrepared();
+    m_timepiece = state;
+    QFile marker(timepieceMarkerPath());
+    QDir().mkpath(QFileInfo(marker).path());
+    if (!marker.open(QIODevice::WriteOnly | QIODevice::Truncate)
+        || marker.write(state == Timepiece::Entered ? "entered\n" : "prepared\n") < 0)
+        qWarning() << "Unable to record the timepiece state in" << marker.fileName() << ":" << marker.errorString();
+    if (timepiecePrepared() != wasPrepared)
+        emit timepiecePreparedChanged();
 }
 
 bool HokiBackend::blankDisplay() const
@@ -428,13 +476,17 @@ bool HokiBackend::blankDisplay() const
 
 bool HokiBackend::enterTimepiece()
 {
-    if (!m_timepiecePrepared)
+    if (m_timepiece == Timepiece::None)
         return false;
+    // Only powering off is left to do.
+    if (m_timepiece == Timepiece::Entered)
+        return true;
     blankDisplay();
     if (!m_client.enterTwm().ok()) {
         qWarning() << "enterTwm failed, the BG stays on the time-only firmware until the next boot";
         return false;
     }
+    setTimepiece(Timepiece::Entered);
     return true;
 }
 
