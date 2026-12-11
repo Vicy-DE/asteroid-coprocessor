@@ -68,6 +68,7 @@ signals:
 private slots:
     void onDisplayStatusChanged(const QString &state);
     void onMceConfigChanged(const QString &key, const QDBusVariant &value);
+    void onChargerTypeChanged(const QString &type);
 
 private:
     struct Feature;
@@ -83,6 +84,7 @@ private:
     void applyStoredSettings();
     void followDisplayStateIfNeeded();
     void readMceState();
+    void updateAmbient();
     bool applyFace(const QVariantMap &description);
     void restoreFace();
 
@@ -96,6 +98,9 @@ private:
     bool m_motionEnabled = false;
     Background m_background = Background::Black;
     bool m_aodOffloadEnabled = false;
+    bool m_lowPowerMode = false;
+    // Until mce has told otherwise.
+    bool m_chargerConnected = true;
     QVariantMap m_face;
 };
 

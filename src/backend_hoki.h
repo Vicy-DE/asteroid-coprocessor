@@ -73,7 +73,8 @@ private:
     int m_faceLoadFailures = 0;
     bool m_displayReclaimed = false;
     bool m_offloadEnabled = false;
-    // Until mce reports the always-on display as enabled.
+    // Whether the compositor would draw the always-on display, as Display
+    // reports it. Off until mce has told.
     bool m_ambientEnabled = false;
     bool m_alsEnabled = false;
     bool m_displayOff = false;
