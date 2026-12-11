@@ -32,6 +32,9 @@ constexpr int BeginDisplayFastRetryMs = 100;
 constexpr int BeginDisplayFastPhaseMs = 2000;
 constexpr int BeginDisplaySlowRetryMs = 1000;
 constexpr int BeginDisplayTimeoutMs = 15000;
+// How long the SoC is kept awake after the offload stops with the screen
+// off, so that the compositor takes the always-on display back first.
+constexpr int KeepaliveReleaseDelayMs = 2000;
 constexpr int FaceLoadAttempts = 3;
 
 const char MceService[] = "com.nokia.mce";
@@ -59,6 +62,9 @@ HokiBackend::HokiBackend(const QString &faceDirectory, QObject *parent)
     connect(&m_client, &SidekickClient::disconnected, this, &HokiBackend::onDisconnected);
     m_beginRetry.setSingleShot(true);
     connect(&m_beginRetry, &QTimer::timeout, this, &HokiBackend::beginDisplay);
+    m_keepaliveRelease.setSingleShot(true);
+    m_keepaliveRelease.setInterval(KeepaliveReleaseDelayMs);
+    connect(&m_keepaliveRelease, &QTimer::timeout, this, [this]() { setCpuKeepalive(false); });
     // Lets the stored face, time format and AOD offload setting all arrive
     // before the face is uploaded, once.
     m_faceLoad.setSingleShot(true);
@@ -224,7 +230,7 @@ bool HokiBackend::ensureFaceLoaded()
 // next display-on.
 void HokiBackend::loadFaceIfNeeded()
 {
-    if (m_faceLoaded || !m_offloadEnabled || m_displayOff || m_timepiece != Timepiece::None
+    if (m_faceLoaded || !m_offloadEnabled || !m_ambientEnabled || m_displayOff || m_timepiece != Timepiece::None
         || !m_client.isConnected() || m_faceLoadFailures >= FaceLoadAttempts)
         return;
     if (ensureFaceLoaded()) {
@@ -264,22 +270,31 @@ void HokiBackend::setAmbientLightSensorEnabled(bool enabled)
 bool HokiBackend::setAodOffloadEnabled(bool enabled)
 {
     m_offloadEnabled = enabled;
-    if (enabled) {
-        reclaimDisplay();
-        m_faceLoadFailures = 0;
-        m_faceLoad.start();
-        startOffload();
-    } else {
+    if (enabled)
+        prepareOffload();
+    else
         stopOffload();
-    }
     return true;
+}
+
+// Takes the panel back from an earlier BG session and uploads the face, but
+// only once the offload can be used: with the always-on display off the BG
+// is left alone.
+void HokiBackend::prepareOffload()
+{
+    if (!m_offloadEnabled || !m_ambientEnabled)
+        return;
+    reclaimDisplay();
+    m_faceLoadFailures = 0;
+    m_faceLoad.start();
+    startOffload();
 }
 
 void HokiBackend::setAmbientEnabled(bool enabled)
 {
     m_ambientEnabled = enabled;
     if (enabled)
-        startOffload();
+        prepareOffload();
     else
         stopOffload();
 }
@@ -369,8 +384,18 @@ void HokiBackend::setOffload(Offload state)
         return;
     const bool wasActive = aodOffloadActive();
     m_offload = state;
-    // Every way out of Starting passes here and ends the keepalive.
-    setCpuKeepalive(state == Offload::Starting);
+    if (state == Offload::Starting) {
+        // Nothing else keeps the SoC awake until the BG shows the time.
+        m_keepaliveRelease.stop();
+        setCpuKeepalive(true);
+    } else if (m_cpuKeepalive || (wasActive && m_displayOff)) {
+        // Every way out of Starting passes here. When the offload ends with
+        // the screen off, the compositor draws the always-on display again:
+        // keep the SoC awake until it has seen the change and armed its own
+        // alarm, then let it sleep.
+        setCpuKeepalive(true);
+        m_keepaliveRelease.start();
+    }
     if (state == Offload::Active)
         qInfo() << "AOD offload active";
     else if (state == Offload::Idle)

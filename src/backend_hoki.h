@@ -56,6 +56,7 @@ private:
     bool applyBrightness();
     bool blankDisplay() const;
     bool offloadWanted() const;
+    void prepareOffload();
     void startOffload();
     void beginDisplay();
     void stopOffload();
@@ -82,6 +83,7 @@ private:
     Offload m_offload = Offload::Idle;
     QTimer m_faceLoad;
     QTimer m_beginRetry;
+    QTimer m_keepaliveRelease;
     QElapsedTimer m_beginStarted;
     bool m_cpuKeepalive = false;
 };
