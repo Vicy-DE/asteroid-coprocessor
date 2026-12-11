@@ -231,7 +231,7 @@ void HokiBackend::startOffload()
 {
     if (m_offloadActive || !m_offloadEnabled || !m_ambientEnabled || !m_client.isConnected() || m_timepiecePrepared)
         return;
-    if (!m_face || !ensureFaceLoaded())
+    if (!ensureFaceLoaded())
         return;
     m_client.updateDisplayTime();
     for (int attempt = 0; attempt < BeginDisplayRetries; ++attempt) {
