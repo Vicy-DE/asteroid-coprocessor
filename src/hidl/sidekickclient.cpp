@@ -167,7 +167,11 @@ bool SidekickClient::connectToService()
     if (!object) {
         if (m_retryDelayMs == 0)
             qInfo() << m_serviceName << "is not registered (status" << status << "), waiting for it";
-        scheduleRetry();
+        // The registration handler reports the HAL once it appears, also
+        // when the service manager itself starts later: no need to poll and
+        // wake up for a HAL that may never come.
+        if (!m_registrationHandler)
+            scheduleRetry();
         return false;
     }
     return attach(object);
