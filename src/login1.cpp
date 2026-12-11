@@ -9,10 +9,35 @@
 
 namespace SecondDisplay {
 
+namespace {
+
+QDBusMessage managerCall(const QString &method)
+{
+    return QDBusMessage::createMethodCall("org.freedesktop.login1", "/org/freedesktop/login1",
+                                          "org.freedesktop.login1.Manager", method);
+}
+
+}
+
+bool canPowerOff()
+{
+    const QDBusMessage reply = QDBusConnection::systemBus().call(managerCall("CanPowerOff"));
+    if (reply.type() == QDBusMessage::ErrorMessage) {
+        qWarning() << "login1 CanPowerOff failed:" << reply.errorMessage();
+        return false;
+    }
+    // "yes", or "no", "challenge" (would ask for authentication) or "na".
+    const QString answer = reply.arguments().value(0).toString();
+    if (answer != QLatin1String("yes")) {
+        qWarning() << "login1 CanPowerOff answered" << answer;
+        return false;
+    }
+    return true;
+}
+
 bool requestPowerOff()
 {
-    QDBusMessage powerOff = QDBusMessage::createMethodCall(
-        "org.freedesktop.login1", "/org/freedesktop/login1", "org.freedesktop.login1.Manager", "PowerOff");
+    QDBusMessage powerOff = managerCall("PowerOff");
     powerOff << false;
     const QDBusMessage reply = QDBusConnection::systemBus().call(powerOff);
     if (reply.type() == QDBusMessage::ErrorMessage) {

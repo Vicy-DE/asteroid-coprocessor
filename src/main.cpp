@@ -64,7 +64,7 @@ int main(int argc, char **argv)
 
     const auto settings = createSettingsStore();
     const auto backend = createBackend(machineName());
-    Display display(backend.get(), settings.get(), requestPowerOff);
+    Display display(backend.get(), settings.get(), requestPowerOff, canPowerOff);
     Hands hands(backend.get());
     new DisplayAdaptor(&display);
     new HandsAdaptor(&hands);

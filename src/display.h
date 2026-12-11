@@ -28,8 +28,10 @@ class Display : public QObject
 
 public:
     using PowerOff = std::function<bool()>;
+    using CanPowerOff = std::function<bool()>;
 
-    Display(Backend *backend, SettingsStore *settings, PowerOff powerOff, QObject *parent = nullptr);
+    Display(Backend *backend, SettingsStore *settings, PowerOff powerOff, CanPowerOff canPowerOff,
+            QObject *parent = nullptr);
 
     uint capabilities() const;
 
@@ -87,6 +89,7 @@ private:
     Backend *m_backend;
     SettingsStore *m_settings;
     PowerOff m_powerOff;
+    CanPowerOff m_canPowerOff;
     bool m_followingDisplayState = false;
     bool m_stepCounterEnabled = false;
     bool m_heartRateEnabled = false;

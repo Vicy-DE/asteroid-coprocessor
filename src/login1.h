@@ -6,6 +6,8 @@
 
 namespace SecondDisplay {
 
+// Whether logind lets this session power off without asking anyone.
+bool canPowerOff();
 bool requestPowerOff();
 
 }

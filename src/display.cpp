@@ -57,11 +57,13 @@ const Display::Feature Display::AodOffload{&Display::m_aodOffloadEnabled, Settin
                                            Capability::AodOffload, &Backend::setAodOffloadEnabled,
                                            &Display::aodOffloadEnabledChanged};
 
-Display::Display(Backend *backend, SettingsStore *settings, PowerOff powerOff, QObject *parent)
+Display::Display(Backend *backend, SettingsStore *settings, PowerOff powerOff, CanPowerOff canPowerOff,
+                 QObject *parent)
     : QObject(parent)
     , m_backend(backend)
     , m_settings(settings)
     , m_powerOff(std::move(powerOff))
+    , m_canPowerOff(std::move(canPowerOff))
 {
     connect(m_backend, &Backend::capabilitiesChanged, this, &Display::capabilitiesChanged);
     connect(m_backend, &Backend::capabilitiesChanged, this, &Display::applyStoredSettings);
@@ -311,8 +313,25 @@ bool Display::SynchronizeTime()
 
 bool Display::EnterTimepieceMode(bool powerOff)
 {
-    return supports(Capability::TimepieceMode) && m_backend->prepareTimepiece()
-        && (!powerOff || (m_backend->enterTimepiece() && m_powerOff()));
+    if (!supports(Capability::TimepieceMode))
+        return false;
+    // Once the second display owns the panel only powering off gives it
+    // back. Make sure logind will power off before touching it.
+    if (powerOff && !m_canPowerOff()) {
+        qWarning() << "Not entering timepiece mode, logind would not power the watch off";
+        return false;
+    }
+    if (!m_backend->prepareTimepiece())
+        return false;
+    if (!powerOff)
+        return true;
+    if (!m_backend->enterTimepiece())
+        return false;
+    if (m_powerOff())
+        return true;
+    qCritical() << "The second display is in timepiece mode but the watch did not power off."
+                << "Reboot the watch to use the display again.";
+    return false;
 }
 
 }
