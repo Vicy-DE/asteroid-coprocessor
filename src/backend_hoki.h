@@ -4,6 +4,7 @@
 #ifndef BACKEND_HOKI_H
 #define BACKEND_HOKI_H
 
+#include <QTimer>
 #include <optional>
 
 #include "backend.h"
@@ -33,6 +34,8 @@ public:
     void clearFace() override;
 
 private:
+    enum class Offload { Idle, Starting, Active };
+
     void onConnected();
     void onDisconnected();
     bool ensureCapabilities();
@@ -46,8 +49,9 @@ private:
     bool applyBrightness();
     bool blankDisplay() const;
     void startOffload();
+    void beginDisplay();
     void stopOffload();
-    void setOffloadActive(bool active);
+    void setOffload(Offload state);
 
     QString m_faceDirectory;
     std::optional<FaceDescription> m_face;
@@ -61,7 +65,10 @@ private:
     bool m_ambientEnabled = true;
     bool m_alsEnabled = false;
     bool m_displayOff = false;
-    bool m_offloadActive = false;
+    bool m_released = false;
+    Offload m_offload = Offload::Idle;
+    QTimer m_beginRetry;
+    int m_beginAttempts = 0;
 };
 
 }

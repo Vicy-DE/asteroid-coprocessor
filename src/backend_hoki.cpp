@@ -7,7 +7,6 @@
 #include <QDBusMessage>
 #include <QDebug>
 #include <QDir>
-#include <QThread>
 
 namespace SecondDisplay {
 
@@ -32,6 +31,9 @@ HokiBackend::HokiBackend(const QString &faceDirectory, QObject *parent)
 {
     connect(&m_client, &SidekickClient::connected, this, &HokiBackend::onConnected);
     connect(&m_client, &SidekickClient::disconnected, this, &HokiBackend::onDisconnected);
+    m_beginRetry.setSingleShot(true);
+    m_beginRetry.setInterval(BeginDisplayRetryMs);
+    connect(&m_beginRetry, &QTimer::timeout, this, &HokiBackend::beginDisplay);
     m_client.connectToService();
 }
 
@@ -50,7 +52,8 @@ void HokiBackend::onDisconnected()
     m_capabilities.reset();
     m_faceLoaded = false;
     m_displayReclaimed = false;
-    setOffloadActive(false);
+    m_beginRetry.stop();
+    setOffload(Offload::Idle);
     emit capabilitiesChanged();
 }
 
@@ -133,11 +136,10 @@ void HokiBackend::reloadFace()
 {
     if (!m_faceLoaded)
         return;
-    const bool active = m_offloadActive;
-    if (active)
-        stopOffload();
+    const bool offloading = m_offload != Offload::Idle;
+    stopOffload();
     m_faceLoaded = false;
-    if (active)
+    if (offloading)
         startOffload();
 }
 
@@ -190,8 +192,7 @@ bool HokiBackend::setAodOffloadEnabled(bool enabled)
     m_offloadEnabled = enabled;
     if (enabled) {
         reclaimDisplay();
-        if (m_displayOff)
-            startOffload();
+        startOffload();
     } else {
         stopOffload();
     }
@@ -201,64 +202,92 @@ bool HokiBackend::setAodOffloadEnabled(bool enabled)
 void HokiBackend::setAmbientEnabled(bool enabled)
 {
     m_ambientEnabled = enabled;
-    if (enabled && m_displayOff)
+    if (enabled)
         startOffload();
-    else if (!enabled)
+    else
         stopOffload();
 }
 
 void HokiBackend::displayStateChanged(const QString &state)
 {
     m_displayOff = state == QLatin1String("off");
-    if (m_displayOff)
+    if (m_displayOff) {
         startOffload();
-    else
+    } else {
+        m_released = false;
         stopOffload();
+    }
 }
 
 bool HokiBackend::aodOffloadActive() const
 {
-    return m_offloadActive;
+    return m_offload != Offload::Idle;
 }
 
 bool HokiBackend::releaseAodOffload()
 {
+    // The compositor calls this right before it turns the panel on, which
+    // mce reports a moment later. Do not take the panel again before that.
+    if (m_displayOff)
+        m_released = true;
     stopOffload();
-    return !m_offloadActive;
+    return m_offload == Offload::Idle;
 }
 
 void HokiBackend::startOffload()
 {
-    if (m_offloadActive || !m_offloadEnabled || !m_ambientEnabled || !m_client.isConnected() || m_timepiecePrepared)
+    if (m_offload != Offload::Idle || m_released || !m_displayOff || !m_offloadEnabled || !m_ambientEnabled
+        || !m_client.isConnected() || m_timepiecePrepared)
         return;
     if (!ensureFaceLoaded())
         return;
     m_client.updateDisplayTime();
-    for (int attempt = 0; attempt < BeginDisplayRetries; ++attempt) {
-        if (m_client.beginDisplay(Sidekick::DisplayPowerState::Full, attempt == BeginDisplayRetries - 1).ok()) {
-            setOffloadActive(true);
-            return;
-        }
-        QThread::msleep(BeginDisplayRetryMs);
+    m_beginAttempts = 0;
+    // Report the offload as active while waiting for the BG, so that the
+    // compositor stops its ambient updates and releases the BG before it
+    // turns the panel on.
+    setOffload(Offload::Starting);
+    beginDisplay();
+}
+
+// mce reports the display as off before the compositor has put the panel
+// into DOZE_SUSPEND, and the HAL refuses to hand the panel over until then.
+// Retry from the event loop, so the daemon keeps answering in between.
+void HokiBackend::beginDisplay()
+{
+    if (m_offload != Offload::Starting)
+        return;
+    const bool lastAttempt = ++m_beginAttempts >= BeginDisplayRetries;
+    if (m_client.beginDisplay(Sidekick::DisplayPowerState::Full, lastAttempt).ok()) {
+        setOffload(Offload::Active);
+    } else if (lastAttempt) {
+        qWarning() << "The BG did not take the display over";
+        setOffload(Offload::Idle);
+    } else {
+        m_beginRetry.start();
     }
-    qWarning() << "The BG did not take the display over";
 }
 
 void HokiBackend::stopOffload()
 {
-    if (!m_offloadActive)
-        return;
-    m_client.endDisplay(Sidekick::DisplayPowerState::Full);
-    setOffloadActive(false);
+    m_beginRetry.stop();
+    if (m_offload == Offload::Active)
+        m_client.endDisplay(Sidekick::DisplayPowerState::Full);
+    setOffload(Offload::Idle);
 }
 
-void HokiBackend::setOffloadActive(bool active)
+void HokiBackend::setOffload(Offload state)
 {
-    if (m_offloadActive == active)
+    if (m_offload == state)
         return;
-    m_offloadActive = active;
-    qInfo() << "AOD offload" << (active ? "active" : "stopped");
-    emit aodOffloadActiveChanged();
+    const bool wasActive = aodOffloadActive();
+    m_offload = state;
+    if (state == Offload::Active)
+        qInfo() << "AOD offload active";
+    else if (state == Offload::Idle)
+        qInfo() << "AOD offload stopped";
+    if (aodOffloadActive() != wasActive)
+        emit aodOffloadActiveChanged();
 }
 
 bool HokiBackend::uploadFace(const Face &face)
