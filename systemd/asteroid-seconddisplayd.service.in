@@ -8,6 +8,10 @@ Requires=dbus.socket
 # keeps it off the boot path; on hybris watches the launcher also waits for
 # Android to finish its cold boot.
 After=dbus.socket asteroid-launcher.service
+# Stop and restart along with the compositor, which is stopped after the
+# daemon: the daemon gives the panel back to the SoC first, and a new
+# compositor does not start while the second display still owns it.
+PartOf=asteroid-launcher.service
 ConditionUser=!root
 
 [Service]
