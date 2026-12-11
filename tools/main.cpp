@@ -10,6 +10,7 @@
 #include <QFile>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QStringList>
 #include <QTextStream>
 #include <functional>
 #include <optional>
@@ -165,6 +166,38 @@ bool setFace(const Daemon &daemon, const QString &argument)
     return daemon.callBool(DisplayPath, DisplayInterface, "SetFace", {document.object().toVariantMap()});
 }
 
+bool printStatus(const Daemon &daemon, const QString &)
+{
+    const struct
+    {
+        unsigned int capability;
+        const char *name;
+    } names[] = {
+        {Capability::TimeSync, "time-sync"},   {Capability::TimepieceMode, "timepiece"},
+        {Capability::StepCounter, "step-counter"}, {Capability::HeartRate, "heart-rate"},
+        {Capability::Motion, "motion"},        {Capability::DisplayColor, "background"},
+        {Capability::Hands, "hands"},          {Capability::AodOffload, "aod-offload"},
+    };
+    const auto capabilities = daemon.property("Capabilities");
+    if (!capabilities)
+        return false;
+    QStringList supported;
+    for (const auto &entry : names) {
+        if (capabilities->toUInt() & entry.capability)
+            supported.append(QString::fromLatin1(entry.name));
+    }
+    out << "capabilities: " << (supported.isEmpty() ? QStringLiteral("none") : supported.join(' ')) << Qt::endl;
+    if (capabilities->toUInt() & Capability::AodOffload) {
+        const auto enabled = daemon.property("AodOffloadEnabled");
+        const auto active = daemon.property("AodOffloadActive");
+        if (!enabled || !active)
+            return false;
+        out << "aod-offload: " << (enabled->toBool() ? "on" : "off") << (active->toBool() ? ", active" : "")
+            << Qt::endl;
+    }
+    return true;
+}
+
 bool printPositions(const Daemon &daemon, const QString &)
 {
     QVariant positions;
@@ -187,6 +220,7 @@ int main(int argc, char **argv)
     parser.addHelpOption();
 
     const std::vector<Action> actions{
+        {{"status", "Print the supported features and the AOD offload state."}, 0, printStatus},
         {{"sync-time", "Sync the second display with the system time."},
          Capability::TimeSync,
          [](const Daemon &daemon, const QString &) {
@@ -251,7 +285,7 @@ int main(int argc, char **argv)
     bool ok = true;
     for (const Action *action : requested) {
         const QString name = action->option.names().constFirst();
-        if (!(capabilities->toUInt() & action->capability)) {
+        if (action->capability && !(capabilities->toUInt() & action->capability)) {
             err << "--" << name << " is not supported on this watch" << Qt::endl;
             ok = false;
         } else if (!action->run(daemon, action->option.valueName().isEmpty() ? QString() : parser.value(action->option))) {
